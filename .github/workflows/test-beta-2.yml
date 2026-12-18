@@ -55,6 +55,41 @@ jobs:
           adb shell wm density 280
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
+          cat >CheckPublic.java <<'JAVA'
+          import java.net.*;
+          import java.io.*;
+          import java.security.*;
+          public class CheckPublic {
+            public static void main(String[] args) throws Exception {
+              for(String path : new String[] {
+                "https://api.github.com/repos/hellforceofhero-cpu/Discretica-Mobile-Beta-Releases/releases?per_page=8",
+                "https://github.com/hellforceofhero-cpu/Discretica-Mobile-Beta-Releases/releases/download/beta2-preview-17-beta/discretica-preview-update.json",
+                "https://github.com/hellforceofhero-cpu/Discretica-Mobile-Beta-Releases/releases/download/beta2-preview-17-beta/discretica-preview-update.sig"
+              }) {
+                try{
+                  HttpURLConnection c=(HttpURLConnection)new URL(path).openConnection();
+                  c.setConnectTimeout(12000);
+                  c.setReadTimeout(12000);
+                  c.setRequestProperty("User-Agent","Discretica-Mobile-Update-Center");
+                  System.out.println("Android HTTP "+c.getResponseCode()+" "+c.getURL().getHost()+" rate remaining="+c.getHeaderField("x-ratelimit-remaining"));
+                  if(c.getResponseCode()==200){
+                    MessageDigest sha=MessageDigest.getInstance("SHA-256");
+                    try(InputStream in=c.getInputStream()){
+                      byte[] buf=new byte[4096];int n;
+                      while((n=in.read(buf))>0)sha.update(buf,0,n);
+                    }
+                    StringBuilder b=new StringBuilder();for(byte v:sha.digest())b.append(String.format("%02x",v));
+                    System.out.println("Android SHA256 "+b);
+                  }
+                }catch(Exception e){System.out.println("Android connection error "+e.getClass().getName());}
+              }
+            }
+          }
+          JAVA
+          javac --release 11 CheckPublic.java
+          d8path=$(find "$ANDROID_HOME/build-tools" -type f -name d8|sort -V|tail -1)
+          "$d8path" --min-api 26 --output probe.jar CheckPublic.class
+          adb push probe.jar /data/local/tmp/probe.jar
           adb install older.apk || echo "ARM64 emulation unavailable"
           adb install test.apk
           adb shell pm list packages | grep -F 'diskretika_mobile.'
@@ -117,6 +152,13 @@ jobs:
           if 'актуальн' not in result:
               adb('input','swipe','380','350','380','1150','500')
               result+=' '.join(s for s,b in screen()).lower()
+          print(adb('date','-u'))
+          print(adb('CLASSPATH=/data/local/tmp/probe.jar','app_process','/system/bin','CheckPublic'))
+          if 'актуальн' not in result and '403' not in result:
+              if tap(screen(),'Проверить обновления','Проверить снова'):
+                  time.sleep(12)
+                  result=' '.join(s for s,b in screen()).lower()
+          print(adb('logcat','-d','-s','flutter:E','AndroidRuntime:E')[-1200:])
           import json,urllib.error,urllib.request
           try:
               with urllib.request.urlopen(urllib.request.Request('https://api.github.com/repos/hellforceofhero-cpu/Discretica-Mobile-Beta-Releases/releases?per_page=8',headers={'User-Agent':'Discretica-Mobile-Update-Center'}),timeout=15) as web:
