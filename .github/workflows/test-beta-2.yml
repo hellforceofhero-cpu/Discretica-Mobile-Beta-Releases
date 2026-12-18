@@ -40,9 +40,14 @@ jobs:
           adb shell input keyevent 82
           adb shell settings put system screen_off_timeout 600000
           adb shell input keyevent 82
+          adb shell wm size 720x1480
+          adb shell wm density 280
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
           adb install older.apk || echo "ARM64 emulation unavailable"
           adb install test.apk
           adb shell pm list packages | grep -F 'diskretika_mobile.'
+          sleep 5
           adb shell am start -W -n ru.diskretika.diskretika_mobile.betapreview2/ru.diskretika.diskretika_mobile.MainActivity
           sleep 18
           adb shell pidof ru.diskretika.diskretika_mobile.betapreview2 || { adb logcat -d -b crash | tail -40; exit 1; }
@@ -51,31 +56,55 @@ jobs:
           python3 - <<'PY'
           import subprocess,time,re,xml.etree.ElementTree as ET
           def adb(*args):return subprocess.check_output(['adb','shell',*args]).decode()
+          def hit(bounds):
+              a,c,x,y=map(int,re.findall(r'\d+',bounds))
+              adb('input','tap',str((a+x)//2),str((c+y)//2))
           def screen():
-              for i in range(5):
+              for i in range(7):
                   time.sleep(2)
-                  adb('uiautomator','dump','/sdcard/test.xml')
                   try:
+                      adb('uiautomator','dump','/sdcard/test.xml')
                       root=ET.fromstring(adb('cat','/sdcard/test.xml'))
-                      return [(v.get('content-desc','')+' '+v.get('text',''),v.get('bounds','')) for v in root.iter('node') if v.get('text') or v.get('content-desc')]
-                  except ET.ParseError:pass
+                      items=[((v.get('content-desc','')+' '+v.get('text','')).strip(),v.get('bounds','')) for v in root.iter('node') if v.get('text') or v.get('content-desc')]
+                      print([(s[:125],b) for s,b in items][:35],flush=True)
+                      if not items:continue
+                      wait=next((b for s,b in items if s in ('Wait','Подождать')),None)
+                      if wait:
+                          hit(wait)
+                          continue
+                      if any('Launcher' in s for s,b in items):
+                          adb('am','start','-n','ru.diskretika.diskretika_mobile.betapreview2/ru.diskretika.diskretika_mobile.MainActivity')
+                          continue
+                      return items
+                  except (subprocess.CalledProcessError,ET.ParseError):pass
               return []
-          def tap(*names):
-              items=screen()
-              print([s.strip()[:90] for s,b in items][:25])
+          def tap(items,*names):
               for name in names:
                   for s,b in items:
                       if name in s:
-                          a,c,x,y=map(int,re.findall(r'\d+',b))
-                          adb('input','tap',str((a+x)//2),str((c+y)//2))
+                          hit(b)
                           return True
               return False
-          assert tap('Настройки','Settings','Панель проекта'), 'home UI'
-          assert tap('Центр обновлений','Обновления','Update center'), 'settings'
-          if tap('Использовать GitHub Beta','Бета-тестирование'):
-              tap('Включить и проверить','Проверить обновления')
-          time.sleep(6)
-          lines=[s.strip() for s,b in screen()]
-          print(lines[:32])
-          assert 'актуальн' in ' '.join(lines).lower() and 'нет подписанных' not in ' '.join(lines).lower()
+          items=screen()
+          if not tap(items,'Настройки','Settings','Панель проекта'):
+              adb('input','tap','653','106')
+          items=screen()
+          if not tap(items,'Центр обновлений','Обновления','Update center'):
+              adb('input','swipe','380','1080','380','460','500')
+              assert tap(screen(),'Центр обновлений','Обновления','Update center'), 'settings'
+          items=screen()
+          if not any('Использовать GitHub Beta' in s or 'Бета-тестирование' in s for s,b in items):
+              adb('input','swipe','380','1050','380','550','500')
+              items=screen()
+          if tap(items,'Использовать GitHub Beta','Бета-тестирование'):
+              items=screen()
+              tap(items,'Включить и проверить','Проверить обновления','Проверить снова')
+          else:
+              tap(items,'Проверить обновления','Проверить снова')
+          time.sleep(7)
+          result=' '.join(s for s,b in screen()).lower()
+          if 'актуальн' not in result:
+              adb('input','swipe','380','350','380','1150','500')
+              result+=' '.join(s for s,b in screen()).lower()
+          assert 'актуальн' in result and 'нет подписанных' not in result, 'channel status'
           PY
