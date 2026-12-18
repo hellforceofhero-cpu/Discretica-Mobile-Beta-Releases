@@ -9,6 +9,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 9
     steps:
+      - name: Check public channel from the same runner before boot
+        shell: bash
+        run: |
+          set -eu
+          curl -sS -D headers -A 'Discretica-Mobile-Update-Center' 'https://api.github.com/repos/hellforceofhero-cpu/Discretica-Mobile-Beta-Releases/releases?per_page=8' -o api.json
+          grep -iE '^HTTP|^x-ratelimit|^retry-after' headers
+          python3 -c 'import json;data=json.load(open("api.json"));print([r["tag_name"] for r in data] if isinstance(data,list) else data.get("message"))'
+          curl -sSL -A 'Discretica-Mobile-Update-Center' 'https://github.com/hellforceofhero-cpu/Discretica-Mobile-Beta-Releases/releases/download/beta2-preview-17-beta/discretica-preview-update.json' -w 'Manifest HTTP %{http_code}\n' -o meta.json
+          sha256sum meta.json
+          curl -sSL -A 'Discretica-Mobile-Update-Center' 'https://github.com/hellforceofhero-cpu/Discretica-Mobile-Beta-Releases/releases/download/beta2-preview-17-beta/discretica-preview-update.sig' -w 'Signature HTTP %{http_code}\n' -o meta.sig
+          sha256sum meta.sig
       - name: Fetch and verify the actual public assets
         shell: bash
         run: |
@@ -106,5 +117,11 @@ jobs:
           if 'актуальн' not in result:
               adb('input','swipe','380','350','380','1150','500')
               result+=' '.join(s for s,b in screen()).lower()
-          assert 'актуальн' in result and 'нет подписанных' not in result, 'channel status'
+          import json,urllib.error,urllib.request
+          try:
+              with urllib.request.urlopen(urllib.request.Request('https://api.github.com/repos/hellforceofhero-cpu/Discretica-Mobile-Beta-Releases/releases?per_page=8',headers={'User-Agent':'Discretica-Mobile-Update-Center'}),timeout=15) as web:
+                  print('CI API',web.status,web.headers.get('x-ratelimit-remaining'))
+          except urllib.error.HTTPError as ex:
+              print('CI API',ex.code,ex.headers.get('x-ratelimit-remaining'),ex.read()[:350])
+          assert 'актуальн' in result and 'нет подписанных' not in result and 'не удалось проверить' not in result, 'channel status'
           PY
