@@ -1,0 +1,68 @@
+name: Check public Beta 2 on Android
+on:
+  push:
+    branches: ['delivery/beta2-preview-17']
+permissions:
+  contents: read
+jobs:
+  launch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - name: Fetch and verify the actual public assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --retry 2 -fsSL "https://github.com/hellforceofhero-cpu/Discretica-Mobile-Beta-Releases/releases/download/beta2-preview-17-beta/Discretica-Mobile-Beta2-Preview-17-beta.apk" -o test.apk
+          echo '5e93661d954cc4f2a3c05a119040131e80fa888a795171d95c6e61d3fb9f1545  test.apk' | sha256sum -c -
+          curl --retry 2 -fsSL 'https://github.com/hellforceofhero-cpu/Discretica-Mobile-Beta-Releases/raw/refs/heads/preview/arm64/Discretica-Mobile-Intelligence-2.0-Preview-16-arm64.apk' -o older.apk
+          echo '742ac9458a4f454ac5c4febea55f083b3b3cde61b1ea80f275237ce98925c79c  older.apk' | sha256sum -c -
+      - name: Start clean Android 35 emulator
+        shell: bash
+        run: |
+          set -eu
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sudo chmod 666 /dev/kvm
+          sdkmanager --install "system-images;android-35;google_apis;x86_64" "emulator" >/dev/null
+          echo no | avdmanager create avd --force --name verify --package "system-images;android-35;google_apis;x86_64" --device pixel_6
+          emulator -avd verify -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 3072 >emu.log 2>&1 &
+          timeout 160 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done' || { tail -20 emu.log; exit 1; }
+          adb shell input keyevent 82
+          adb shell settings put system screen_off_timeout 600000
+          adb install older.apk
+          adb install test.apk
+          adb shell pm list packages | grep -F 'diskretika_mobile.'
+          adb shell am start -W -n ru.diskretika.diskretika_mobile.betapreview2/ru.diskretika.diskretika_mobile.MainActivity
+          sleep 14
+          adb shell pidof ru.diskretika.diskretika_mobile.betapreview2 || { adb logcat -d -b crash | tail -40; exit 1; }
+          python3 - <<'PY'
+          import subprocess,time,re,xml.etree.ElementTree as ET
+          def adb(*args):return subprocess.check_output(['adb','shell',*args]).decode()
+          def screen():
+              for i in range(5):
+                  time.sleep(2)
+                  adb('uiautomator','dump','/sdcard/test.xml')
+                  try:
+                      root=ET.fromstring(adb('cat','/sdcard/test.xml'))
+                      return [(v.get('content-desc','')+' '+v.get('text',''),v.get('bounds','')) for v in root.iter('node') if v.get('text') or v.get('content-desc')]
+                  except ET.ParseError:pass
+              return []
+          def tap(*names):
+              items=screen()
+              print([s.strip()[:90] for s,b in items][:25])
+              for name in names:
+                  for s,b in items:
+                      if name in s:
+                          a,c,x,y=map(int,re.findall(r'\d+',b))
+                          adb('input','tap',str((a+x)//2),str((c+y)//2))
+                          return True
+              return False
+          assert tap('Настройки','Settings','Панель проекта'), 'home UI'
+          assert tap('Центр обновлений','Обновления','Update center'), 'settings'
+          if tap('Использовать GitHub Beta','Бета-тестирование'):
+              tap('Включить и проверить','Проверить обновления')
+          time.sleep(6)
+          lines=[s.strip() for s,b in screen()]
+          print(lines[:32])
+          assert 'актуальн' in ' '.join(lines).lower() and 'нет подписанных' not in ' '.join(lines).lower()
+          PY
