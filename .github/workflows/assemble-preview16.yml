@@ -1,0 +1,27 @@
+name: Verify and assemble signed ARM64 Preview 16
+on:
+  push:
+    branches: ['preview/arm64']
+permissions:
+  contents: write
+jobs:
+  assemble:
+    if: github.repository == 'hellforceofhero-cpu/Discretica-Mobile-Beta-Releases'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check the signed APK before storing its Git blob
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for part in b2fb73cd086ff442f8a80bfe9822ebd4fc609de4 739b889dc066c4caafe39133da1d17c5a39fdd7f; do
+            gh api "repos/$GITHUB_REPOSITORY/git/blobs/$part" --jq .content | base64 --decode >> preview.apk
+          done
+          echo '742ac9458a4f454ac5c4febea55f083b3b3cde61b1ea80f275237ce98925c79c  preview.apk' | sha256sum -c -
+          unzip -tq preview.apk
+          python3 -c 'import base64,json; print(json.dumps(dict(encoding="base64",content=base64.b64encode(open("preview.apk","rb").read()).decode())))' > blob.json
+          result=$(gh api "repos/$GITHUB_REPOSITORY/git/blobs" --input blob.json --jq .sha)
+          test "$result" = "760b4ff199765027bd1b3c563d5c7a1a2fa70145"
+          echo "APK verified: $result"
