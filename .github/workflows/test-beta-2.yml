@@ -153,8 +153,11 @@ jobs:
               adb('input','swipe','380','350','380','1150','500')
               result+=' '.join(s for s,b in screen()).lower()
           print(adb('date','-u'))
-          print(adb('CLASSPATH=/data/local/tmp/probe.jar','app_process','/system/bin','CheckPublic'))
-          if 'актуальн' not in result and '403' not in result:
+          report=adb('CLASSPATH=/data/local/tmp/probe.jar','app_process','/system/bin','CheckPublic')
+          print(report,flush=True)
+          def current(status):
+              return ('github beta · обновлений нет' in status or 'github beta · у вас актуальная версия' in status) and not any(bad in status for bad in ['нет подписанных','не удалось проверить','несовпадение','не совпала','http 403'])
+          if not current(result) and '403' not in result:
               if tap(screen(),'Проверить обновления','Проверить снова'):
                   time.sleep(12)
                   result=' '.join(s for s,b in screen()).lower()
@@ -165,5 +168,7 @@ jobs:
                   print('CI API',web.status,web.headers.get('x-ratelimit-remaining'))
           except urllib.error.HTTPError as ex:
               print('CI API',ex.code,ex.headers.get('x-ratelimit-remaining'),ex.read()[:350])
-          assert 'актуальн' in result and 'нет подписанных' not in result and 'не удалось проверить' not in result, 'channel status'
+          assert current(result), "Expect signed current Preview; RuStore is intentionally separate"
+          assert report.count("Android HTTP 200")==3 and all(x in report for x in ("6d1b9646a63f8f4d6f79a0b074ac9c0ad64ffdc60c6024005004d035faac27ee","f3ec84791efcaba24f6a8cfa2ae6baf328db983ff7dbc46ce46d04ee7f55e552")), "Unexpected content returned to Android"
+          print("PASS: signed GitHub Preview is current; JSON and signature digests match.")
           PY
